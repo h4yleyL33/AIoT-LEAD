@@ -1,0 +1,109 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs,etoolbox,graphicx}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+\renewcommand{\abstractname}{Abstrak}
+\renewcommand{\IEEEkeywordsname}{Kata kunci}
+\renewcommand{\refname}{Daftar pustaka}
+\renewcommand{\tablename}{Tabel}
+\renewcommand{\figurename}{Gambar}
+\patchcmd{\abstract}{---\relax}{\enspace\relax}{}{\PackageError{naskah}{Pemisah abstrak tidak ditemukan}{}}
+\patchcmd{\IEEEkeywords}{---\relax}{\enspace\relax}{}{\PackageError{naskah}{Pemisah kata kunci tidak ditemukan}{}}
+\begin{document}
+\title{Uji Transfer Ambang dan Kalibrasi Per Aset pada Simulasi Peralatan Bantu Pembangkit Listrik Tenaga Panas Bumi}
+\author{}
+\maketitle
+\begin{abstract}
+Studi ini menguji transfer model dan ambang deteksi anomali yang dikalibrasi pada konsumsi listrik gedung ketika digunakan pada sinyal peralatan bantu panas bumi. Empat seri \textbf{SIMULASI} masing-masing sepanjang 2.160 jam memuat satu kejadian gangguan yang disisipkan (total 252 jam gangguan). Pada ambang beku 0,1282797332, tidak ada satu pun jam gangguan yang terdeteksi dan muncul satu alarm pada jam normal di seri separator, meskipun ROC-AUC separator mencapai 0,9536 dan pompa 0,8678. Eksperimen lanjutan menguji kalibrasi ambang kuantil per aset tanpa label (target laju alarm 2\% dari 14 hari normal awal) dan varian 29 fitur bebas skala. Kalibrasi kuantil menaikkan deteksi menjadi 34 dari 252 jam gangguan pada model penuh dan 48 dari 252 pada varian bebas skala (recall separator 79,2\%), sementara pengotoran kompresor tetap lemah (ROC-AUC 0,3868--0,3892). Hasil berlaku untuk data simulasi dan bukan pengukuran PLTP Kamojang.
+\end{abstract}
+\begin{IEEEkeywords}
+deteksi anomali, simulasi panas bumi, transfer ambang, kalibrasi per aset, fitur bebas skala
+\end{IEEEkeywords}
+
+\section{Pendahuluan}
+Model pemantauan dapat mengurutkan jam gangguan di atas jam normal, tetapi gagal memicu alarm bila memakai ambang probabilitas yang dikalibrasi pada populasi aset berbeda~\cite{niculescu,guo}. Risiko ini muncul ketika model konsumsi listrik diterapkan pada peralatan bantu pembangkit yang memiliki satuan, skala, dan karakter gangguan berbeda~\cite{chandola}. Studi ini memisahkan kualitas pemeringkatan (ROC-AUC) dari kinerja ambang operasi, lalu menguji apakah kalibrasi kuantil per aset tanpa label dan penghapusan fitur berskala absolut memperbaiki perilaku transfer.
+
+Eksperimen memakai data \textbf{SIMULASI}. Nilai sinyal dan label gangguan berasal dari generator deterministik sehingga waktu kejadian diketahui pasti. Data pengukuran PLTP Kamojang tidak digunakan.
+
+\section{Sinyal simulasi}
+Generator membuat empat seri per jam selama 90 hari (8.640 pengamatan; 2.160 jam per seri): daya pompa pendingin, arus kompresor gas nonkondensabel, temperatur bantalan turbin, dan level separator (Tabel~\ref{tab:skenario}). Setiap seri memiliki satu interval gangguan berlabel.
+
+\begin{table}[t]
+\centering
+\caption{Skenario gangguan pada data simulasi}
+\label{tab:skenario}
+\small
+\begin{tabular}{llr}
+\toprule
+Peralatan & Gangguan & Jam \\
+\midrule
+Bantalan & Kenaikan temperatur & 72 \\
+Kompresor & Pengotoran & 120 \\
+Pompa & Kavitasi & 36 \\
+Separator & Pergeseran level & 24 \\
+\midrule
+Total & & 252 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Metode}
+Alur eksekusi dari pembangkitan sinyal \textbf{SIMULASI}, pembentuk fitur kausal tunggal, hingga kalibrasi kuantil per aset dijalankan otomatis sebagai bagian dari pipeline 22 tahap \texttt{scripts/run\_all.py} (Gambar~\ref{fig:pipeline-geo}).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{pipeline_architecture.png}
+\caption{Integrasi tahap uji transfer \textbf{SIMULASI} dan kalibrasi kuantil per aset dalam pipeline AIoT (\texttt{scripts/run\_all.py}).}
+\label{fig:pipeline-geo}
+\end{figure*}
+
+Model dasar XGBoost~\cite{xgb} dilatih pada 34 fitur kausal dari subset publik LEAD1.0~\cite{lead} dengan ambang beku $\tau=0{,}1282797332$. Karena analisis SHAP~\cite{treeshap} menunjukkan ketergantungan pada fitur berskala absolut (\texttt{f\_log\_value} dan selisih mentah), turut diuji varian 29 fitur bebas skala yang menghapus lima fitur berskala absolut tersebut. Setiap seri simulasi diproses secara mandiri melalui pembentuk fitur yang sama dengan jalur inferensi gedung.
+
+Selain evaluasi pada ambang beku, diuji kalibrasi ambang kuantil per aset tanpa label: ambang masing-masing seri ditetapkan pada persentil ke-98 (target laju alarm 2\%) dari skor 14 hari pertama operasi normal (jam 24--335, sebelum gangguan mana pun disisipkan). Pemeringkatan dinilai dengan ROC-AUC dan PR-AUC~\cite{saito}, sementara deteksi dihitung dari jumlah jam gangguan yang melewati ambang~\cite{kim}.
+
+\section{Hasil}
+Tabel~\ref{tab:hasil} merangkum kinerja model penuh (34 fitur) pada ambang beku dan sesudah kalibrasi kuantil, bersama varian bebas skala (29 fitur). Pada ambang beku, nol dari 252 jam gangguan terdeteksi karena median skor gangguan (0,00063--0,00395) jauh di bawah ambang gedung. Separator menghasilkan satu alarm palsu pada jam normal.
+
+\begin{table}[t]
+\centering
+\caption{Pemeringkatan dan deteksi pada data simulasi (34 fitur vs.\ 29 fitur bebas skala)}
+\label{tab:hasil}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Peralatan & AUC & PR-AUC & Beku & Kal.\ 34 & Kal.\ 29 \\
+\midrule
+Bantalan & 0,5790 & 0,0943 & 0/72 & 9/72 & 14/72 \\
+Kompresor & 0,3892 & 0,0416 & 0/120 & 1/120 & 1/120 \\
+Pompa & 0,8678 & 0,1415 & 0/36 & 13/36 & 14/36 \\
+Separator & 0,9536 & 0,1101 & 0/24 & 11/24 & 19/24 \\
+\midrule
+Ringkasan & 0,6974 & 0,0969 & 0/252 & 34/252 & 48/252 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Kalibrasi kuantil tanpa label menurunkan ambang efektif ke rentang 0,0025--0,0097 sesuai profil skor tiap aset, sehingga mendeteksi 34 dari 252 jam gangguan pada model penuh. Varian 29 fitur bebas skala menaikkan rata-rata ROC-AUC simulasi dari 0,6974 menjadi 0,7105 (bantalan naik dari 0,5790 menjadi 0,6668) dan menaikkan deteksi terkalibrasi menjadi 48 dari 252 jam gangguan, termasuk 19 dari 24 jam gangguan separator (recall 79,2\%, FPR 2,8\%). Sebaliknya, pada kompresor, median skor normal (0,00111) tetap di atas median gangguan (0,00082) sehingga kalibrasi ambang tidak memulihkan deteksi (1/120).
+
+\section{Pembahasan}
+Perbedaan antara skor ROC-AUC tinggi pada separator/pompa dan nol deteksi pada ambang beku membuktikan perlunya memisahkan evaluasi pemeringkatan dari kalibrasi ambang. Kalibrasi kuantil per aset tanpa label cukup memulihkan deteksi pada sinyal yang pemeringkatannya sudah baik, dan fitur bebas skala memperkuat transfer tersebut. Namun, gangguan lambat seperti pengotoran kompresor tetap gagal terdeteksi karena pergeseran kecilnya tertutupi profil beban normal.
+
+Evaluasi ini hanya memakai satu kejadian sintetis univariat per peralatan tanpa interaksi antarsensor lapangan. Penerapan nyata pada pembangkit memerlukan data SCADA asli, fitur multivariat lintas sensor, serta validasi terpisah antara jendela kalibrasi dan jendela uji~\cite{roberts}.
+
+\section{Kesimpulan}
+Ambang gedung yang dibekukan menghasilkan 0 dari 252 deteksi pada sinyal peralatan bantu simulasi. Kalibrasi kuantil per aset tanpa label memulihkan 34/252 deteksi (model penuh) dan 48/252 deteksi (varian 29 fitur bebas skala), tetapi tidak menyelesaikan kegagalan pemeringkatan pada pengotoran kompresor. Uji lanjutan pada aset nyata perlu menggabungkan kalibrasi per aset, pemantauan \emph{drift}, dan pelatihan ulang berbasis data lapangan.
+
+\begin{thebibliography}{00}
+\bibitem{lead} M.~Gulati dan P.~Arjunan, ``LEAD1.0: A Large-scale Annotated Dataset for Energy Anomaly Detection in Commercial Buildings,'' \emph{Proc. ACM BuildSys}, 2022, doi: 10.1145/3563357.3566149.
+\bibitem{xgb} T.~Chen dan C.~Guestrin, ``XGBoost: A Scalable Tree Boosting System,'' \emph{Proc. ACM SIGKDD}, 2016, doi: 10.1145/2939672.2939785.
+\bibitem{chandola} V.~Chandola, A.~Banerjee, dan V.~Kumar, ``Anomaly detection: A survey,'' \emph{ACM Computing Surveys}, vol.~41, no.~3, 2009.
+\bibitem{saito} T.~Saito dan M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLOS ONE}, vol.~10, no.~3, 2015.
+\bibitem{kim} S.~Kim, K.~Choi, H.-S. Choi, B.~Lee, dan S.~Yoon, ``Towards a rigorous evaluation of time-series anomaly detection,'' \emph{Proc. AAAI}, 2022.
+\bibitem{niculescu} A.~Niculescu-Mizil dan R.~Caruana, ``Predicting good probabilities with supervised learning,'' \emph{Proc. ICML}, 2005.
+\bibitem{guo} C.~Guo, G.~Pleiss, Y.~Sun, dan K.~Q. Weinberger, ``On calibration of modern neural networks,'' \emph{Proc. ICML}, 2017.
+\bibitem{treeshap} S.~M. Lundberg \emph{et al.}, ``From local explanations to global understanding with explainable AI for trees,'' \emph{Nature Machine Intelligence}, vol.~2, pp.~56--67, 2020.
+\bibitem{roberts} D.~R. Roberts \emph{et al.}, ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \emph{Ecography}, vol.~40, no.~8, pp.~913--929, 2017.
+\end{thebibliography}
+\end{document}

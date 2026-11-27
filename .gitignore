@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Data (never commit raw or derived large data)
+data/raw/*
+!data/raw/README.md
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/README.md
+data/synthetic/*
+!data/synthetic/README.md
+# Imported timelines (dashboard CSV import): user data, never committed
+data/datasets/*
+
+# Models & large artifacts
+models/*.json
+models/*.ubj
+models/*.pkl
+models/*.joblib
+models/*.onnx
+results/predictions/*.csv
+experiments/runs/
+
+# Secrets
+.env
+.env.*
+!.env.example
+kaggle.json
+~/.kaggle/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# LaTeX build
+paper/**/*.aux
+paper/**/*.log
+paper/**/*.out
+paper/**/*.bbl
+paper/**/*.blg
+paper/**/*.fls
+paper/**/*.fdb_latexmk
+paper/**/*.synctex.gz
+paper/missfont.log
+
+# Misc
+*.log
+logs/
+# Local credential files (never commit)
+dahl_keys.txt
+check_dahl.sh
+
+# Local IoT connection settings (tokens remain only in server memory)
+data/integrations/
+# Local runtime SQLite store (live telemetry, per-asset thresholds, alerts)
+data/live/

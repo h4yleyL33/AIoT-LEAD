@@ -1,0 +1,31 @@
+{
+  "generated": "2026-11-25T14:59:42",
+  "total_seconds": 55.9,
+  "python": "3.14.9 (main, Oct 21 2026, 17:48:58) [MSC v.1944 64 bit (AMD64)]",
+  "fast": false,
+  "stages": [
+    {
+      "stage": "pipeline_diagram",
+      "status": "ok",
+      "seconds": 5.7,
+      "returncode": 0
+    },
+    {
+      "stage": "paper",
+      "status": "ok",
+      "seconds": 8.8,
+      "returncode": 0
+    },
+    {
+      "stage": "tests",
+      "status": "ok",
+      "seconds": 41.4,
+      "returncode": 0
+    }
+  ],
+  "counts": {
+    "ok": 3,
+    "failed": 0,
+    "blocked": 0
+  }
+}

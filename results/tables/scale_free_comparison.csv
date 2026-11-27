@@ -1,0 +1,3 @@
+variant,test_roc_auc,test_pr_auc,test_brier,test_event_recall,geo_mean_roc_auc_SIM,geo_faults_frozen_SIM,geo_faults_calibrated_SIM
+xgboost_final (34 feat),0.9523585417980156,0.8342383549075464,0.006128719005983796,0.8227611940298507,0.6974,0,34
+xgboost_scale_free (29 feat),0.9523467809079247,0.815076956244428,0.006900134055993937,0.7742537313432836,0.7105,0,48

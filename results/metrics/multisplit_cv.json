@@ -1,0 +1,131 @@
+{
+  "protocol": "5-fold outer building-disjoint CV (40 unseen buildings/fold; internal 130/30 train/val)",
+  "n_folds": 5,
+  "max_rounds": 500,
+  "summary": {
+    "roc_auc": {
+      "mean": 0.9427,
+      "std": 0.00801,
+      "min": 0.9349,
+      "max": 0.95375
+    },
+    "pr_auc": {
+      "mean": 0.76734,
+      "std": 0.02029,
+      "min": 0.74308,
+      "max": 0.78857
+    },
+    "brier": {
+      "mean": 0.00928,
+      "std": 0.00119,
+      "min": 0.00794,
+      "max": 0.01107
+    },
+    "recall_at_fpr_1pct": {
+      "mean": 0.74428,
+      "std": 0.03855,
+      "min": 0.69559,
+      "max": 0.7875
+    },
+    "event_recall": {
+      "mean": 0.86602,
+      "std": 0.04595,
+      "min": 0.81618,
+      "max": 0.91212
+    },
+    "median_building_recall": {
+      "mean": 0.85431,
+      "std": 0.02573,
+      "min": 0.80892,
+      "max": 0.87156
+    }
+  },
+  "folds": [
+    {
+      "fold": 1,
+      "n_test_buildings": 40,
+      "n_test_rows": 332601,
+      "threshold": 0.102296,
+      "roc_auc": 0.93536,
+      "pr_auc": 0.75929,
+      "brier": 0.007941,
+      "recall_at_fpr_1pct": 0.72074,
+      "event_recall": 0.81618,
+      "median_building_recall": 0.80892,
+      "min_building_recall": 0.0,
+      "fit_seconds": 45.5
+    },
+    {
+      "fold": 2,
+      "n_test_buildings": 40,
+      "n_test_rows": 330186,
+      "threshold": 0.06819,
+      "roc_auc": 0.9349,
+      "pr_auc": 0.75737,
+      "brier": 0.008535,
+      "recall_at_fpr_1pct": 0.73966,
+      "event_recall": 0.81818,
+      "median_building_recall": 0.86062,
+      "min_building_recall": 0.01235,
+      "fit_seconds": 60.1
+    },
+    {
+      "fold": 3,
+      "n_test_buildings": 40,
+      "n_test_rows": 322699,
+      "threshold": 0.102256,
+      "roc_auc": 0.95375,
+      "pr_auc": 0.78857,
+      "brier": 0.00926,
+      "recall_at_fpr_1pct": 0.7875,
+      "event_recall": 0.9022,
+      "median_building_recall": 0.86263,
+      "min_building_recall": 0.11258,
+      "fit_seconds": 93.4
+    },
+    {
+      "fold": 4,
+      "n_test_buildings": 40,
+      "n_test_rows": 328636,
+      "threshold": 0.10025,
+      "roc_auc": 0.94717,
+      "pr_auc": 0.78839,
+      "brier": 0.009611,
+      "recall_at_fpr_1pct": 0.77789,
+      "event_recall": 0.91212,
+      "median_building_recall": 0.87156,
+      "min_building_recall": 0.0708,
+      "fit_seconds": 100.1
+    },
+    {
+      "fold": 5,
+      "n_test_buildings": 40,
+      "n_test_rows": 327719,
+      "threshold": 0.078422,
+      "roc_auc": 0.94231,
+      "pr_auc": 0.74308,
+      "brier": 0.011074,
+      "recall_at_fpr_1pct": 0.69559,
+      "event_recall": 0.88143,
+      "median_building_recall": 0.86781,
+      "min_building_recall": 0.04082,
+      "fit_seconds": 33.3
+    }
+  ],
+  "environment": {
+    "python_version": "3.14.9 (main, Oct 21 2026, 17:48:58) [MSC v.1944 64 bit (AMD64)]",
+    "python_executable": "E:\\project\\LAB_AI\\AIoT\\.venv\\Scripts\\python.exe",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 12,
+    "cwd": "E:\\project\\LAB_AI\\AIoT",
+    "numpy_version": "2.5.4",
+    "pandas_version": "3.1.1",
+    "sklearn_version": "1.9.1",
+    "xgboost_version": "3.4.1",
+    "scipy_version": "1.18.1",
+    "shap_version": "0.54.1",
+    "optuna_version": "5.0.0"
+  }
+}

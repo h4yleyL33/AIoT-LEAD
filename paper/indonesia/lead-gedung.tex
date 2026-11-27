@@ -1,0 +1,150 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs,etoolbox,graphicx}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+\renewcommand{\abstractname}{Abstrak}
+\renewcommand{\IEEEkeywordsname}{Kata kunci}
+\renewcommand{\refname}{Daftar pustaka}
+\renewcommand{\tablename}{Tabel}
+\renewcommand{\figurename}{Gambar}
+\patchcmd{\abstract}{---\relax}{\enspace\relax}{}{\PackageError{naskah}{Pemisah abstrak tidak ditemukan}{}}
+\patchcmd{\IEEEkeywords}{---\relax}{\enspace\relax}{}{\PackageError{naskah}{Pemisah kata kunci tidak ditemukan}{}}
+\begin{document}
+\title{Deteksi Anomali Konsumsi Listrik per Jam pada Gedung Komersial dengan XGBoost}
+\author{}
+\maketitle
+\begin{abstract}
+Deteksi anomali konsumsi listrik perlu dievaluasi pada gedung yang belum terlihat saat pelatihan. Studi ini menggunakan subset LEAD1.0-small dan memisahkan 200 gedung menjadi 140 gedung latih, 30 gedung validasi, dan 30 gedung uji, dilengkapi validasi silang luar 5-lipatan antargedung pada seluruh 200 gedung. Model XGBoost menggunakan 34 fitur kausal yang dihitung dari data aset yang sama hingga waktu prediksi. Pada validasi, XGBoost mengungguli aturan $z$-score bergerak, Isolation Forest, regresi logistik, Random Forest, dan HistGBDT. Pada 243.684 pembacaan uji, model mencapai ROC-AUC 0,9524 dan PR-AUC 0,8342, mendeteksi 441 dari 536 episode anomali dengan median latensi satu jam dan 0,056 episode alarm palsu per gedung per hari. Validasi silang luar 5-lipatan menghasilkan ROC-AUC $0{,}9427 \pm 0{,}0080$ dan PR-AUC $0{,}7673 \pm 0{,}0203$. Recall bervariasi antargedung, sehingga pemantauan dan kalibrasi per aset tetap diperlukan.
+\end{abstract}
+\begin{IEEEkeywords}
+deteksi anomali, konsumsi listrik, evaluasi antargedung, XGBoost, validasi silang kelompok
+\end{IEEEkeywords}
+
+\section{Pendahuluan}
+Pola konsumsi listrik berubah menurut gedung dan waktu, dan pembacaan pada jam yang berdekatan berkorelasi kuat. Pembagian acak per baris dapat menempatkan pembacaan berdekatan dari gedung yang sama pada data latih dan data uji. Karena sistem pemantauan diterapkan pada gedung baru, evaluasi mengikuti unit penerapan tersebut sesuai kajian validasi data terstruktur~\cite{roberts,bergmeir}.
+
+Studi ini menilai kemampuan model mendeteksi anomali pada gedung baru, membandingkan XGBoost terhadap enam pembanding statistik dan pembelajaran mesin, mengukur kestabilan lintas pembagian melalui validasi silang luar 5-lipatan, serta menganalisis ablasi keluarga fitur dan fitur bebas skala. Karena metrik penyesuaian titik (\emph{point-adjust}) dapat membesar-besarkan kinerja detektor deret waktu~\cite{kim}, evaluasi melaporkan metrik pembacaan tanpa penyesuaian bersama recall episode dan latensi deteksi.
+
+\section{Data dan rancangan evaluasi}
+LEAD1.0-small merupakan subset publik LEAD1.0~\cite{lead} dengan pembacaan listrik gedung komersial yang bersumber dari ASHRAE Great Energy Predictor III dan Building Data Genome Project 2~\cite{bdg2}. Artefak audit mencatat 1.749.494 baris dari 200 gedung. Setiap gedung hanya muncul pada satu bagian data (140 latih, 30 validasi, 30 uji). Himpunan uji memuat 243.684 pembacaan yang memiliki pengamatan, termasuk 5.454 pembacaan berlabel anomali (proporsi 2,24\%).
+
+Model dipilih berdasarkan ROC-AUC pada validasi, dengan PR-AUC sebagai pemecah seri. Ambang operasi dipilih pada validasi dengan memaksimalkan $F_2$ dan dibekukan sebelum penilaian uji (0,1282797332). Selang kepercayaan ROC-AUC dihitung melalui 300 sampel bootstrap pada tingkat gedung. Untuk mengukur variasi pembagian, seluruh 200 gedung juga dievaluasi lewat validasi silang luar 5-lipatan (40 gedung uji tak terlihat per lipatan; pemisahan internal 130/30 latih/validasi).
+
+\section{Metode}
+Keseluruhan alur penelitian dan layanan inferensi dijalankan secara deterministik melalui 22 tahap terurut pada \texttt{scripts/run\_all.py} (Gambar~\ref{fig:pipeline-id}), mencakup audit data, rekayasa fitur kausal, pemisahan antargedung, pembandingan tujuh model, evaluasi holdout serta validasi silang luar 5-lipatan, uji transfer \textbf{SIMULASI}, hingga layanan FastAPI berbasis SQLite WAL.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{pipeline_architecture.png}
+\caption{Arsitektur pipeline AIoT end-to-end (\texttt{scripts/run\_all.py}). Pelatihan dan inferensi menggunakan pembentuk fitur kausal yang sama (kesesuaian $10^{-6}$); komponen transfer panas bumi bersifat \textbf{SIMULASI}.}
+\label{fig:pipeline-id}
+\end{figure*}
+
+Untuk waktu $t$, fitur hanya menggunakan pembacaan aset yang sama pada waktu $t$ dan sebelumnya. Statistik acuan bergerak dihitung setelah pergeseran satu langkah agar pembacaan saat ini tidak membentuk acuannya sendiri. Tiap seri ditempatkan pada grid per jam sebelum jendela dihitung. Jam tanpa pengamatan tetap menempati grid dan tidak digunakan sebagai baris latih, melainkan dipisahkan sebagai kelas alarm \texttt{OUTAGE}. Pengujian kebocoran membandingkan hasil pada riwayat lengkap dan riwayat terpotong hingga titik potong.
+
+Metadata rekayasa fitur mencatat 35 kolom kandidat. Model final memakai 34 fitur karena \texttt{f\_is\_missing} bernilai konstan nol pada baris teramati (Tabel~\ref{tab:fitur}). Lima fitur (\texttt{f\_log\_value}, \texttt{f\_diff1}, \texttt{f\_abs\_diff1}, \texttt{f\_delta\_24}, \texttt{f\_delta\_168}) mempertahankan magnitudo skala, sehingga diuji pula varian bebas skala (29 fitur).
+
+\begin{table}[!t]
+\centering
+\caption{Jumlah fitur pada model final}
+\label{tab:fitur}
+\begin{tabular}{lr}
+\toprule
+Keluarga & Jumlah \\
+\midrule
+Tingkat pembacaan & 5 \\
+Deviasi dari acuan & 8 \\
+Dinamika & 9 \\
+Volatilitas & 4 \\
+Ketersediaan data & 2 \\
+Kalender & 6 \\
+\midrule
+Total & 34 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+XGBoost~\cite{xgb} dibandingkan terhadap pembanding prior, $z$-score bergerak 24 jam, Isolation Forest~\cite{iforest}, regresi logistik, Random Forest~\cite{rf}, dan HistGBDT bergaya histogram~\cite{lgbm}, sejalan dengan keunggulan model berbasis pohon pada data tabular~\cite{grinsztajn}. Pemeringkatan dinilai dengan ROC-AUC dan PR-AUC~\cite{saito}, kalibrasi dinilai dengan skor Brier dan ECE~\cite{niculescu,guo}, dan kontribusi fitur dianalisis dengan TreeSHAP~\cite{treeshap}.
+
+\section{Hasil}
+Pada validasi (Tabel~\ref{tab:val}), pembanding tanpa label ($z$-score bergerak dan Isolation Forest) memiliki PR-AUC sangat rendah (0,0547 dan 0,2296), sedangkan ansambel pohon jauh mengungguli model linear. XGBoost mencapai ROC-AUC (0,9562) dan PR-AUC (0,8198) tertinggi.
+
+\begin{table}[!t]
+\centering
+\caption{Perbandingan model pada 30 gedung validasi}
+\label{tab:val}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & ROC-AUC & PR-AUC & Brier & Rec.\ ep. \\
+\midrule
+Prior & 0,5000 & 0,0215 & 0,0210 & --- \\
+$z$-score bergerak & 0,5278 & 0,0547 & 0,0840 & 0,647 \\
+Isolation Forest & 0,8058 & 0,2296 & 0,1348 & 0,474 \\
+Regresi logistik & 0,8087 & 0,5715 & 0,0130 & 0,780 \\
+Random Forest & 0,9345 & 0,7946 & 0,0077 & 0,891 \\
+HistGBDT & 0,9502 & 0,8128 & 0,0065 & 0,898 \\
+XGBoost (terpilih) & 0,9562 & 0,8198 & 0,0066 & 0,896 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Pada data uji (Tabel~\ref{tab:hasil-uji}), model mencapai ROC-AUC 0,9524 dan PR-AUC 0,8342, serta mendeteksi 441 dari 536 episode dengan median latensi satu jam. Validasi silang luar 5-lipatan di seluruh 200 gedung menghasilkan ROC-AUC $0{,}9427 \pm 0{,}0080$, PR-AUC $0{,}7673 \pm 0{,}0203$, Brier $0{,}0093 \pm 0{,}0012$, recall episode $0{,}8660 \pm 0{,}0459$, dan median recall per gedung $0{,}8543 \pm 0{,}0257$.
+
+\begin{table}[!t]
+\centering
+\caption{Hasil pada 30 gedung uji (holdout tunggal)}
+\label{tab:hasil-uji}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lr}
+\toprule
+Metrik & Nilai \\
+\midrule
+ROC-AUC & 0,9524 \\
+Selang kepercayaan 95\% ROC-AUC & 0,9249 sampai 0,9702 \\
+PR-AUC & 0,8342 \\
+Skor Brier & 0,00613 \\
+ECE, 12 kelompok kuantil & 0,0005 \\
+Recall pada FPR 1\% & 0,8089 \\
+Presisi pada ambang operasi & 0,7987 \\
+Recall pada ambang operasi & 0,7888 \\
+Episode terdeteksi & 441 dari 536 \\
+Recall episode & 0,8228 \\
+Median latensi deteksi & 1 jam \\
+Episode alarm palsu per gedung per hari & 0,0562 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Pembahasan}
+\subsection{Kinerja antargedung dan kestabilan split}
+Recall per gedung pada uji tunggal berkisar 0,02--1,00; risiko alarm dan kehilangan deteksi tetap perlu diperiksa per aset. Hasil 5-lipatan menunjukkan bahwa PR-AUC holdout tunggal (0,8342) berada di batas atas distribusi ($0{,}7673 \pm 0{,}0203$), menegaskan pentingnya pelaporan lintas pembagian.
+
+\subsection{Ablasi fitur dan keterbatasan}
+Keluarga dinamika mencapai ROC-AUC 0,9284 dan PR-AUC 0,7657 sendiri, sedangkan keluarga kalender hanya mencapai PR-AUC 0,0640. Pembobotan kelas menaikkan recall episode validasi dari 89,6\% menjadi 91,2\%, tetapi memperburuk skor Brier dari 0,0066 menjadi 0,0234. Varian 29 fitur bebas skala mempertahankan ROC-AUC uji (0,9523) dengan penurunan PR-AUC ke 0,8151 karena sebagian anomali penurunan mendekati nol bergantung pada magnitudo absolut.
+
+Layanan inferensi lokal memakai pembentuk fitur yang sama dengan pelatihan serta dilengkapi persistensi SQLite, kalibrasi ambang per aset, pemantauan \emph{drift} PSI/KS, dan manajemen siklus hidup alarm. Evaluasi produksi pada populasi gedung lain tetap memerlukan validasi lapangan tersendiri.
+
+\section{Kesimpulan}
+XGBoost dengan 34 fitur kausal mengungguli enam pembanding pada validasi, mencapai ROC-AUC 0,9524 dan PR-AUC 0,8342 pada 30 gedung uji, serta menunjukkan konsistensi $0{,}9427 \pm 0{,}0080$ ROC-AUC dan $0{,}8660 \pm 0{,}0459$ recall episode pada validasi silang luar 5-lipatan di 200 gedung. Variasi recall antargedung menegaskan perlunya kalibrasi dan pemantauan per aset saat penerapan.
+
+\begin{thebibliography}{00}
+\bibitem{roberts} D.~R. Roberts \emph{et al.}, ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \emph{Ecography}, vol.~40, no.~8, pp.~913--929, 2017.
+\bibitem{bergmeir} C.~Bergmeir, R.~J. Hyndman, dan B.~Koo, ``A note on the validity of cross-validation for evaluating autoregressive time series prediction,'' \emph{Comput. Stat. Data Anal.}, vol.~120, pp.~70--83, 2018.
+\bibitem{kim} S.~Kim, K.~Choi, H.-S. Choi, B.~Lee, dan S.~Yoon, ``Towards a rigorous evaluation of time-series anomaly detection,'' \emph{Proc. AAAI}, 2022.
+\bibitem{lead} M.~Gulati dan P.~Arjunan, ``LEAD1.0: A Large-scale Annotated Dataset for Energy Anomaly Detection in Commercial Buildings,'' \emph{Proc. ACM BuildSys}, 2022, doi: 10.1145/3563357.3566149.
+\bibitem{bdg2} C.~Miller \emph{et al.}, ``The Building Data Genome Project 2, energy meter data from the ASHRAE Great Energy Predictor III competition,'' \emph{Scientific Data}, vol.~7, art.~368, 2020, doi: 10.1038/s41597-020-00712-x.
+\bibitem{xgb} T.~Chen dan C.~Guestrin, ``XGBoost: A Scalable Tree Boosting System,'' \emph{Proc. ACM SIGKDD}, 2016, doi: 10.1145/2939672.2939785.
+\bibitem{iforest} F.~T. Liu, K.~M. Ting, dan Z.-H. Zhou, ``Isolation forest,'' \emph{Proc. IEEE ICDM}, 2008.
+\bibitem{rf} L.~Breiman, ``Random forests,'' \emph{Machine Learning}, vol.~45, no.~1, pp.~5--32, 2001.
+\bibitem{lgbm} G.~Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' \emph{NeurIPS}, 2017.
+\bibitem{grinsztajn} L.~Grinsztajn, E.~Oyallon, dan G.~Varoquaux, ``Why do tree-based models still outperform deep learning on tabular data?,'' \emph{NeurIPS}, 2022.
+\bibitem{saito} T.~Saito dan M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLOS ONE}, vol.~10, no.~3, 2015.
+\bibitem{niculescu} A.~Niculescu-Mizil dan R.~Caruana, ``Predicting good probabilities with supervised learning,'' \emph{Proc. ICML}, 2005.
+\bibitem{guo} C.~Guo, G.~Pleiss, Y.~Sun, dan K.~Q. Weinberger, ``On calibration of modern neural networks,'' \emph{Proc. ICML}, 2017.
+\bibitem{treeshap} S.~M. Lundberg \emph{et al.}, ``From local explanations to global understanding with explainable AI for trees,'' \emph{Nature Machine Intelligence}, vol.~2, pp.~56--67, 2020.
+\end{thebibliography}
+\end{document}
