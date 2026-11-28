@@ -29,6 +29,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -36,6 +37,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -112,10 +114,14 @@ class CalibrateReading(BaseModel):
 
 class AssetCalibrateRequest(BaseModel):
     mode: Literal["quantile", "fbeta"] = "quantile"
+    source: Literal["auto", "live", "reference", "history"] = "auto"
     target_alert_rate: float = Field(default=0.02, ge=0.0005, le=0.5)
     beta: float = Field(default=2.0, gt=0.0, le=10.0)
     apply: bool = True
     history: list[CalibrateReading] | None = None
+
+
+MAX_HISTORY_SPAN_HOURS = 9000
 
 
 class AlertActionRequest(BaseModel):
@@ -154,8 +160,34 @@ app = FastAPI(
 )
 
 
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
 _AUTH_EXEMPT_PREFIXES = ("/static/",)
 _AUTH_EXEMPT_EXACT = {"/", "/health", "/docs", "/redoc", "/openapi.json"}
+_CSP_EXEMPT = {"/docs", "/redoc", "/openapi.json"}
+_DASHBOARD_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'"
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.url.path not in _CSP_EXEMPT:
+        response.headers.setdefault("Content-Security-Policy", _DASHBOARD_CSP)
+    return response
 
 
 @app.middleware("http")
@@ -317,27 +349,30 @@ def series(building_id: int, limit: int = Query(2000, ge=100, le=9000)) -> dict:
     if d.empty:
         raise HTTPException(status_code=404, detail=f"building {building_id} not in held-out split")
     d = d.sort_values(TIME_COL)
-    if len(d) > limit:  # even stride keeps spikes visible better than tail slicing
-        import numpy as np
-
+    strided = len(d) > limit
+    if strided:  # even stride keeps spikes visible better than tail slicing
         idx = np.linspace(0, len(d) - 1, limit).round().astype(int)
         idx = np.unique(idx)
         d = d.iloc[idx]
     scorer: AnomalyScorer = STATE["scorer"]
+    thr, thr_source = STATE["hub"].threshold_for(building_id)
     from src.data.load import feature_columns
 
     feats = feature_columns(t)
     p = scorer.model.predict_proba(d[feats])[:, 1]
     return {
         "building_id": building_id,
-        "threshold": scorer.threshold,
+        "threshold": float(thr),
+        "threshold_source": thr_source,
+        "global_threshold": float(scorer.threshold),
+        "strided": bool(strided),
         "points": [
             {
                 "t": r[TIME_COL].strftime("%Y-%m-%dT%H:%M"),
                 "v": None if pd.isna(r[VALUE_COL]) else round(float(r[VALUE_COL]), 3),
                 "score": round(float(s), 5),
                 "y": int(r[TARGET_COL]),
-                "flag": int(s >= scorer.threshold),
+                "flag": int(s >= thr),
             }
             for r, s in zip(d.to_dict("records"), p)
         ],
@@ -353,6 +388,16 @@ def score(req: ScoreRequest) -> dict:
     if len(hist) < 24:
         raise HTTPException(status_code=422,
                             detail="at least 24 hourly readings are required to build features")
+    ts_parsed = pd.to_datetime(hist[TIME_COL], errors="coerce", utc=True).dt.tz_localize(None)
+    if ts_parsed.isna().any():
+        raise HTTPException(status_code=422, detail="invalid timestamp in history")
+    hist[TIME_COL] = ts_parsed
+    span_h = (ts_parsed.max() - ts_parsed.min()).total_seconds() / 3600.0
+    if span_h > MAX_HISTORY_SPAN_HOURS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"history span ({span_h:.0f}h) exceeds maximum {MAX_HISTORY_SPAN_HOURS}h",
+        )
     try:
         res = scorer.score_history(hist, building_id=req.building_id)
     except ValueError as exc:
@@ -429,6 +474,16 @@ def simulate(equipment: str = Query("pump", pattern="^(pump|compressor|bearing|s
     for f in mine:
         y[(ts >= pd.Timestamp(f["start"])) & (ts <= pd.Timestamp(f["end"]))] = 1
 
+    # Full-resolution unsupervised quantile calibration on first 14 normal days (hours 24-335),
+    # matching src/models/scale_free_study.py so dashboard numbers match the published tables.
+    baseline_scores = score[24:336] if len(score) >= 336 else score[24:]
+    q_thr = float(np.quantile(baseline_scores, 0.98)) if len(baseline_scores) >= 24 else float(scorer.threshold)
+    y_arr = y.to_numpy(dtype=int)
+    fault_mask = y_arr == 1
+    normal_mask = y_arr == 0
+    frozen_flag = score >= scorer.threshold
+    cal_flag = score >= q_thr
+
     stride = max(1, len(ts) // limit)
     idx = list(range(0, len(ts), stride))[:limit]
     return {
@@ -440,8 +495,20 @@ def simulate(equipment: str = Query("pump", pattern="^(pump|compressor|bearing|s
         "threshold": scorer.threshold,
         "faults": mine,
         "detection": {
-            "fault_hours": int(y.sum()),
-            "fault_hours_flagged": int(((score >= scorer.threshold) & (y == 1)).sum()),
+            "fault_hours": int(fault_mask.sum()),
+            "fault_hours_flagged": int((frozen_flag & fault_mask).sum()),
+            "total_hours_flagged": int(frozen_flag.sum()),
+        },
+        "calibrated_detection": {
+            "method": "quantile_98_first_14d_normal",
+            "calibration_window_hours": [24, min(336, len(score))],
+            "target_alert_rate": 0.02,
+            "threshold": round(q_thr, 6),
+            "fault_hours": int(fault_mask.sum()),
+            "fault_hours_flagged": int((cal_flag & fault_mask).sum()),
+            "total_hours_flagged": int(cal_flag.sum()),
+            "fault_recall": round(float((cal_flag & fault_mask).sum() / max(int(fault_mask.sum()), 1)), 4),
+            "fpr": round(float((cal_flag & normal_mask).sum() / max(int(normal_mask.sum()), 1)), 4),
         },
         "points": [
             {
@@ -589,14 +656,28 @@ def asset_threshold_delete(building_id: int) -> dict:
 
 @app.post("/assets/{building_id}/calibrate")
 def asset_calibrate(building_id: int, req: AssetCalibrateRequest) -> dict:
-    """Calibrate a per-asset operating threshold from live buffer or supplied history.
+    """Calibrate a per-asset operating threshold from full reference split, live buffer, or supplied history.
 
     Mode `quantile` requires zero labels and bounds the expected alert rate on normal history.
-    Mode `fbeta` requires labeled history (`label`: 0/1) and maximizes F-beta.
+    Mode `fbeta` requires labeled history (`label`: 0/1) or `source='reference'` and maximizes F-beta.
     """
     labels = None
-    if req.history is not None:
-        if len(req.history) < 24:
+    scores: np.ndarray
+
+    if req.source == "reference":
+        t = _test_frame()
+        d = t[t[GROUP_COL] == building_id].sort_values(TIME_COL)
+        if d.empty:
+            raise HTTPException(status_code=404, detail=f"building {building_id} not in held-out split")
+        from src.data.load import feature_columns
+
+        scorer: AnomalyScorer = STATE["scorer"]
+        feats = feature_columns(t)
+        scores = np.asarray(scorer.model.predict_proba(d[feats])[:, 1], dtype=float)
+        if req.mode == "fbeta":
+            labels = d[TARGET_COL].astype(int).to_numpy()
+    elif req.history is not None or req.source == "history":
+        if not req.history or len(req.history) < 24:
             raise HTTPException(status_code=422, detail="at least 24 readings are required to calibrate")
         frame = pd.DataFrame(
             [{TIME_COL: r.timestamp, VALUE_COL: r.meter_reading} for r in req.history]
@@ -609,23 +690,34 @@ def asset_calibrate(building_id: int, req: AssetCalibrateRequest) -> dict:
             if any(r.label is None for r in req.history):
                 raise HTTPException(status_code=422, detail="mode='fbeta' requires label (0/1) on every row")
             frame["_label"] = [int(r.label) for r in req.history]
-            frame = frame.sort_values(TIME_COL).drop_duplicates(subset=[TIME_COL], keep="last")
+        frame = frame.sort_values(TIME_COL).drop_duplicates(subset=[TIME_COL], keep="last")
+        span_h = (frame[TIME_COL].max() - frame[TIME_COL].min()).total_seconds() / 3600.0
+        if span_h > MAX_HISTORY_SPAN_HOURS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"history span ({span_h:.0f}h) exceeds maximum {MAX_HISTORY_SPAN_HOURS}h",
+            )
+        diffs_h = frame[TIME_COL].diff().dt.total_seconds().dropna() / 3600.0
+        if len(diffs_h) >= 10 and float((diffs_h > 1.01).mean()) > 0.5:
+            raise HTTPException(
+                status_code=422,
+                detail="history must be consecutive hourly readings (strided series cannot be calibrated; use source='reference')",
+            )
+        if req.mode == "fbeta":
             labels = frame["_label"].to_numpy()
-        else:
-            frame = frame.sort_values(TIME_COL).drop_duplicates(subset=[TIME_COL], keep="last")
         scored = STATE["hub"]._score_frame(frame[[TIME_COL, VALUE_COL]], building_id)
+        scores = scored["score"].to_numpy(dtype=float)
     else:
         if req.mode == "fbeta":
-            raise HTTPException(status_code=422, detail="mode='fbeta' requires labeled `history` in request body")
+            raise HTTPException(status_code=422, detail="mode='fbeta' requires labeled `history` or source='reference'")
         res = STATE["hub"].scored_frame(building_id)
         if res is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"no live readings for building {building_id}; supply `history` or ingest live readings first",
+                detail=f"no live readings for building {building_id}; supply `history`, use source='reference', or ingest live readings first",
             )
-        scored = res[0]
+        scores = res[0]["score"].to_numpy(dtype=float)
 
-    scores = scored["score"].to_numpy(dtype=float)
     try:
         if req.mode == "quantile":
             cal = calibrate_quantile_threshold(scores, target_alert_rate=req.target_alert_rate)

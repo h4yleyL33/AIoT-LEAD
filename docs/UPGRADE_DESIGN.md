@@ -48,7 +48,7 @@ flowchart LR
 | AIoT Lokal | Ambang global (`0,1283`) tidak cocok untuk semua aset | `src/inference/calibration.py` + endpoint `/assets/{id}/threshold` & `/calibrate` | Selesai & diuji |
 | AIoT Lokal | Belum ada pemantauan pergeseran data | `src/monitoring/drift.py` (PSI & KS test) + `GET /live/{id}/drift` | Selesai & diuji |
 | AIoT Lokal | Belum ada alur tindak lanjut alarm & auth | Tabel `alerts` di `backend/app/storage.py` (`/alerts`, `ack`/`resolve`) + middleware `AIOT_API_KEY` | Selesai & diuji |
-| AIoT Lapangan | Protokol OT (MQTT/OPC-UA), TimescaleDB, data SCADA PLTP nyata | Rancangan migrasi lapangan (Bagian 4, menunggu infrastruktur dan data B-002) | Dirancang |
+| AIoT Lapangan | Protokol OT (MQTT/OPC-UA), TimescaleDB, data SCADA PLTP nyata | Rancangan migrasi lapangan (Bagian 4, menunggu infrastruktur dan ekspor SCADA asli) | Dirancang |
 
 ---
 
@@ -74,7 +74,7 @@ flowchart LR
 
 ### 4.2 Jalur Migrasi ke Pilot Lapangan (Tahap Lanjut)
 
-Apabila infrastruktur lapangan dan ekspor SCADA asli (B-002) sudah tersedia:
+Apabila infrastruktur lapangan dan ekspor SCADA asli sudah tersedia:
 1. **Ingest OT/Edge:** tambahkan adapter terpisah untuk MQTT atau OPC-UA yang mengagregasi telemetri sub-jam menjadi interval target lalu mengirim ke `POST /live/ingest` menggunakan `X-API-Key`.
 2. **Database & Antrean:** ganti backend `RuntimeStore` dari SQLite WAL ke PostgreSQL/TimescaleDB (hypertable telemetri) dan pisahkan worker inferensi melalui Redis Streams/NATS bila jumlah aset melampaui ratusan unit.
 3. **Model Multivariat:** perluas pembentuk fitur kausal dengan rasio dan residual lintas sensor (misalnya arus motor terhadap debit, temperatur bantalan terhadap beban turbin) dan latih ulang pada data berlabel dari pembangkit tujuan.

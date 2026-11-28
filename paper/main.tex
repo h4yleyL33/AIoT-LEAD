@@ -568,10 +568,17 @@ structuring maintenance records into labelled episodes --- a process change, not
 benign operating changes. No second annotator exists, so this is stated rather than quantified.
 \item \emph{Domain.} All 200 assets are commercial buildings in one year and one climate. Transfer to
 geothermal equipment is untested; the simulation is a pipeline demonstration only.
-\item \emph{Split variance.} The primary 140/30/30 holdout is deterministic; we therefore
+\item \emph{Split variance and outer CV scope.} The primary 140/30/30 holdout is deterministic; we therefore
 supplement it with outer five-fold building-disjoint CV across all 200 buildings
 (Section~\ref{sec:robustness}), which shows a lower mean PR-AUC ($0.7673 \pm 0.0203$) than the single
-holdout (0.8342).
+holdout (0.8342). Because the outer CV reuses the tuned hyperparameters selected on the flat six-candidate
+grid (0.0026 PR-AUC spread) rather than nested inner re-tuning per fold, and because \texttt{HistGBDT}
+uses scikit-learn's internal early-stopping fraction while XGBoost stops on the 30 validation buildings,
+small protocol differences remain and are noted explicitly.
+\item \emph{Episode boundaries under dropouts.} Dropping unobserved hours before episode evaluation
+keeps \textsc{Outage} alarms strictly separate from consumption anomalies, but contiguous-index episode
+grouping can merge two anomalous runs separated by a long outage and normalises false-alarm episodes by
+a nominal 365-day year per building.
 \item \emph{Threshold transfer.} The $F_2$ threshold is calibrated to a 2.2\% prevalence; a plant with
 a different anomaly rate must re-derive it. The service exposes per-asset threshold calibration and
 online PSI/KS drift checks.
@@ -588,7 +595,7 @@ and SHA-256 and re-verified on download. Dependencies are pinned to exact versio
 \texttt{numpy} 2.5.4, \texttt{pandas} 3.1.1, \texttt{scikit-learn} 1.9.1, \texttt{xgboost} 3.4.1,
 \texttt{shap} 0.54.1). Every reported number is written to \texttt{results/metrics/*.json} by the
 script that computes it, and \texttt{tests/test\_paper\_numbers.py} fails if a headline value in
-this manuscript diverges from those files. The test suite comprises 78 automated tests covering
+this manuscript diverges from those files. The test suite comprises 80 automated tests covering
 leakage truncation, serving/batch agreement, API contracts, external REST SSRF guards, calibration,
 drift detection, and manuscript consistency.
 

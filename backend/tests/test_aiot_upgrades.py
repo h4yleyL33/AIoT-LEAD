@@ -134,3 +134,58 @@ def test_optional_api_key_middleware(tmp_path, monkeypatch) -> None:
         # Valid X-API-Key or Bearer token succeeds
         assert c.get("/alerts", headers={"X-API-Key": "secret-lab-key-123"}).status_code == 200
         assert c.get("/alerts", headers={"Authorization": "Bearer secret-lab-key-123"}).status_code == 200
+
+
+def test_p0_reference_calibration_strided_guard_and_simulate_sync(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AIOT_RUNTIME_DB", str(tmp_path / "aiot_runtime.db"))
+    with TestClient(app) as c:
+        # Security headers on dashboard root
+        root = c.get("/")
+        assert root.status_code == 200
+        assert root.headers.get("x-content-type-options") == "nosniff"
+        assert root.headers.get("x-frame-options") == "DENY"
+        assert "content-security-policy" in root.headers
+
+        # /simulate returns full-resolution backend calibrated_detection matching published numbers
+        sim = c.get("/simulate", params={"equipment": "pump", "limit": 900}).json()
+        cal_det = sim["calibrated_detection"]
+        assert cal_det["calibration_window_hours"] == [24, 336]
+        assert cal_det["fault_hours"] == 36
+        assert cal_det["fault_hours_flagged"] == 13
+
+        # Full-resolution reference calibration works for both quantile and fbeta
+        bid = c.get("/buildings").json()["buildings"][0]["building_id"]
+        cal_q = c.post(f"/assets/{bid}/calibrate", json={"mode": "quantile", "source": "reference", "apply": True})
+        assert cal_q.status_code == 200
+        assert cal_q.json()["calibration"]["n_samples"] > 5000
+        q_thr = cal_q.json()["calibration"]["threshold"]
+
+        # /buildings/{id}/series must reflect the active RuntimeStore threshold override
+        ser = c.get(f"/buildings/{bid}/series", params={"limit": 300}).json()
+        assert ser["threshold"] == pytest.approx(q_thr)
+        assert ser["threshold_source"].startswith("asset_override")
+        assert ser["strided"] is True
+
+        # Strided history passed manually into /calibrate must be rejected with 422
+        strided_hist = [{"timestamp": p["t"], "meter_reading": p["v"]} for p in ser["points"][:40]]
+        bad_cal = c.post(f"/assets/{bid}/calibrate", json={"mode": "quantile", "history": strided_hist})
+        assert bad_cal.status_code == 422
+
+        # /score rejects multi-year sparse histories (OOM guard)
+        wide_hist = [
+            {"timestamp": f"2016-01-01T{i:02d}:00:00", "meter_reading": 100.0} for i in range(23)
+        ] + [{"timestamp": "2026-11-28T00:00:00", "meter_reading": 100.0}]
+        assert c.post("/score", json={"building_id": bid, "history": wide_hist}).status_code == 422
+
+        # Seeded historical rows must not flood operational alerts, and a 2026 jump must stay bounded
+        assert c.post(f"/live/{bid}/seed").status_code == 200
+        assert c.get(f"/live/{bid}", params={"limit": 50}).status_code == 200
+        assert c.get("/alerts", params={"building_id": bid}).json()["n_alerts"] == 0
+        assert c.post(
+            "/live/ingest",
+            json={"records": [{"building_id": bid, "timestamp": "2026-11-28T12:00:00Z", "meter_reading": None}]},
+        ).status_code == 200
+        snap = c.get(f"/live/{bid}", params={"limit": 50})
+        assert snap.status_code == 200
+        assert snap.json()["n_points"] == 1
+        assert c.get("/alerts", params={"building_id": bid, "alarm_type": "OUTAGE"}).json()["n_alerts"] == 1

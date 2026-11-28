@@ -17,7 +17,7 @@ Seluruh angka dalam laporan ini berasal langsung dari artefak JSON dan CSV pada 
 - **Validasi silang luar 5-lipatan di seluruh 200 gedung:** ROC-AUC **0,9427 +/- 0,0080**, PR-AUC **0,7673 +/- 0,0203**, dan recall episode **0,8660 +/- 0,0459**.
 - **Perbandingan 7 model validasi:** XGBoost (`0,9562` ROC-AUC, `0,8198` PR-AUC) mengungguli aturan statistik *rolling z-score* (`0,5278` / `0,0547`), Isolation Forest (`0,8058` / `0,2296`), regresi logistik (`0,8087` / `0,5715`), Random Forest (`0,9345` / `0,7946`), dan HistGBDT (`0,9502` / `0,8128`).
 - **Uji transfer simulasi panas bumi (`SIMULATED`):** ambang gedung beku (`0,1283`) mendeteksi **0 dari 252** jam gangguan walaupun ROC-AUC separator mencapai 0,9536. Penerapan **kalibrasi kuantil per aset tanpa label** (target laju alarm 2%) menaikkan deteksi menjadi **34/252** pada model penuh dan **48/252** pada varian 29 fitur bebas skala (recall separator 79,2% pada FPR 2,8%).
-- **Sistem AIoT lokal v1.1:** layanan FastAPI dengan satu jalur pembentuk fitur tunggal (konsistensi *train/serve* teruji sampai $10^{-6}$), persistensi SQLite WAL, *cached scoring*, kalibrasi ambang per aset, deteksi *drift* PSI/KS, manajemen siklus alarm, konektor REST dengan proteksi SSRF, dashboard 7 tampilan, serta **79 pengujian otomatis** yang seluruhnya lulus.
+- **Sistem AIoT lokal v1.1:** layanan FastAPI dengan satu jalur pembentuk fitur tunggal (konsistensi *train/serve* teruji sampai $10^{-6}$), persistensi SQLite WAL, *cached scoring*, kalibrasi ambang per aset (resolusi penuh tanpa *stride*), deteksi *drift* PSI/KS, manajemen siklus alarm, konektor REST dengan proteksi SSRF, kompresi GZip serta header keamanan HTTP, dashboard 7 tampilan dengan *Theater Seat Map* dan komposer pembacaan visual tanpa ketik, serta **80 pengujian otomatis** yang seluruhnya lulus.
 
 ---
 
@@ -40,6 +40,11 @@ Audit otomatis (`python -m src.data.audit`, keluaran di `results/metrics/data_au
 Dua temuan audit membentuk desain utama pipeline:
 1. **Autokorelasi lag-1 sebesar 0,933** menjadikan pembagian acak per baris tidak valid. Pemisahan wajib dilakukan per gedung (*building-disjoint*): 140 gedung latih, 30 validasi, dan 30 uji dengan laju anomali seimbang (2,162%, 2,049%, dan 2,072%).
 2. **Tidak ada satu pun baris kosong yang dilabeli anomali** (0 dari 107.653). Jika baris kosong dipertahankan saat pelatihan, model belajar aturan keliru bahwa sensor mati berarti normal. Oleh karena itu, pelatihan dan metrik hanya menghitung baris teramati (prevalensi 2,27% keseluruhan dan 2,24% pada uji), sementara jam tanpa pembacaan dipisahkan pada layanan API sebagai kelas alarm **`OUTAGE`**.
+
+Analisis eksplorasi lanjutan (`python -m src.data.eda`, `results/metrics/eda_summary.json`) memperkuat dasar empiris rekayasa fitur:
+- **Heterogenitas skala & skewness:** median konsumsi antargedung membentang dari 0,16 kWh hingga 4.130,83 kWh dengan skewness mentah **9,15**, yang turun menjadi **-0,472** sesudah transformasi `log1p`, membenarkan pemakaian fitur log dan rasio bebas skala.
+- **Morfologi anomali:** terhadap acuan 24 jam sebelumnya, **47,10%** jam anomali berupa penurunan mendekati nol (`<= 1 kWh`), **45,11%** pergeseran moderat (`|z| <= 2`), **4,38%** lonjakan tajam (`> +2 SD`), dan **3,41%** penurunan tajam (`< -2 SD`). Temuan ini menjelaskan mengapa aturan *rolling z-score* tunggal gagal dan mengapa fitur *dynamics* + magnitudo absolut mendominasi.
+- **Asosiasi dropout dengan anomali:** jam teramati yang didahului pembacaan hilang dalam 24 jam terakhir memiliki laju anomali **19,79%** dibanding **1,54%** tanpa dropout (**Odds Ratio = 15,78**, $\chi^2 = 94.889$, $p < 10^{-300}$), memvalidasi secara statistik peran fitur `f_missing_24h` dan `f_hours_since_valid`.
 
 ---
 
@@ -147,13 +152,13 @@ Layanan lokal dibangun di atas FastAPI (`backend/app/main.py`) dan antarmuka web
 ## 7. Verifikasi dan Reprodusibilitas
 
 - **Pipeline otomatis:** `python scripts/run_all.py` (22 tahap) dan `python scripts/build_paper.py` (membangun ketiga PDF naskah).
-- **Pengujian otomatis:** **79 tes pytest lulus** mencakup uji kebocoran fitur, konsistensi inferensi, metrik, kontrak API (`/health`, `/model`, `/score`, `/batch`, `/datasets/*`, `/live/*`, `/connection/*`, `/assets/*`, `/alerts`), kalibrasi & drift, simulasi, dan kesesuaian angka pada tiga naskah LaTeX.
+- **Pengujian otomatis:** **80 tes pytest lulus** mencakup uji kebocoran fitur, konsistensi inferensi, metrik, kontrak API (`/health`, `/model`, `/score`, `/batch`, `/datasets/*`, `/live/*`, `/connection/*`, `/assets/*`, `/alerts`), guard anti-stride & anti-OOM span, kalibrasi & drift, simulasi, dan kesesuaian angka pada tiga naskah LaTeX.
 - **Uji antarmuka & layanan langsung:** `node tests/dashboard-smoke.cjs` (OK), `scripts/setup_web.ps1 -Check` (PASSED), dan `scripts/smoke_web.ps1` (9/9 PASS).
 
 ---
 
 ## 8. Batasan dan Arah Pengembangan
 
-1. Belum tersedia akses split kompetisi Kaggle LEAD (B-001) maupun data SCADA aktual PLTP Kamojang (B-002).
+1. Belum tersedia akses split kompetisi Kaggle LEAD maupun data SCADA aktual PLTP Kamojang.
 2. Pemodelan saat ini bersifat univariat per jam dan memerlukan riwayat awal minimal 168 jam agar fitur jendela panjang stabil.
 3. Untuk implementasi lapangan skala industri, sistem perlu dilengkapi adapter protokol OT (MQTT/OPC-UA), migrasi basis data ke TimescaleDB, autentikasi pengguna berbasis peran, serta pelatihan ulang pada data multivariat dari peralatan target (dirinci pada `docs/UPGRADE_DESIGN.md`).

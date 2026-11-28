@@ -121,7 +121,7 @@ Episode alarm palsu per gedung per hari & 0,0562 \\
 
 \section{Pembahasan}
 \subsection{Kinerja antargedung dan kestabilan split}
-Recall per gedung pada uji tunggal berkisar 0,02--1,00; risiko alarm dan kehilangan deteksi tetap perlu diperiksa per aset. Hasil 5-lipatan menunjukkan bahwa PR-AUC holdout tunggal (0,8342) berada di batas atas distribusi ($0{,}7673 \pm 0{,}0203$), menegaskan pentingnya pelaporan lintas pembagian.
+Recall per gedung pada uji tunggal berkisar 0,02--1,00; risiko alarm dan kehilangan deteksi tetap perlu diperiksa per aset. Hasil 5-lipatan menunjukkan bahwa PR-AUC holdout tunggal (0,8342) berada di batas atas distribusi ($0{,}7673 \pm 0{,}0203$), menegaskan pentingnya pelaporan lintas pembagian. Sebagai catatan metodologis, validasi silang luar memakai ulang hiperparameter dari grid datar (rentang 0,0026 PR-AUC) tanpa \emph{nested re-tuning} per lipatan, dan pengelompokan episode pada baris teramati mengabaikan celah \texttt{OUTAGE} dengan normalisasi 365 hari nominal per gedung.
 
 \subsection{Ablasi fitur dan keterbatasan}
 Keluarga dinamika mencapai ROC-AUC 0,9284 dan PR-AUC 0,7657 sendiri, sedangkan keluarga kalender hanya mencapai PR-AUC 0,0640. Pembobotan kelas menaikkan recall episode validasi dari 89,6\% menjadi 91,2\%, tetapi memperburuk skor Brier dari 0,0066 menjadi 0,0234. Varian 29 fitur bebas skala mempertahankan ROC-AUC uji (0,9523) dengan penurunan PR-AUC ke 0,8151 karena sebagian anomali penurunan mendekati nol bergantung pada magnitudo absolut.

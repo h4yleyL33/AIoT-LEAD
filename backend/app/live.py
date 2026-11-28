@@ -27,8 +27,21 @@ from src.utils.config import GROUP_COL, TIME_COL, VALUE_COL
 
 # Hours of history kept per building. 2200 covers the 720 h feature window with headroom.
 BUFFER_HOURS = 2200
+# Hard cap on time span fed into hourly grid construction (guards against multi-year gap OOM).
+MAX_SPAN_HOURS = BUFFER_HOURS * 2
 # Rows returned per poll at most, so a big catch-up cannot flood the dashboard.
 DEFAULT_LIMIT = 500
+
+
+def _norm_ts(raw) -> pd.Timestamp | None:
+    """Parse any ISO/Timestamp into tz-naive UTC so seeded and 'Z'-suffixed inputs compare cleanly."""
+    ts = pd.to_datetime(raw, errors="coerce")
+    if pd.isna(ts):
+        return None
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("UTC").tz_localize(None)
+    return ts
 
 
 @dataclass
@@ -43,6 +56,12 @@ class BuildingBuffer:
         df = df.sort_values(TIME_COL).drop_duplicates(subset=[TIME_COL], keep="last")
         if len(df) > BUFFER_HOURS:
             df = df.tail(BUFFER_HOURS)
+        if len(df) >= 2:
+            max_ts = df[TIME_COL].iloc[-1]
+            min_ts = df[TIME_COL].iloc[0]
+            if (max_ts - min_ts) > pd.Timedelta(hours=MAX_SPAN_HOURS):
+                cutoff = max_ts - pd.Timedelta(hours=BUFFER_HOURS)
+                df = df[df[TIME_COL] >= cutoff]
         return df.reset_index(drop=True)
 
 
@@ -54,6 +73,7 @@ class LiveHub:
         self.store = store
         self._bufs: dict[int, BuildingBuffer] = {}
         self._cache: dict[int, tuple[float, float, pd.DataFrame]] = {}
+        self._seeded_until: dict[int, pd.Timestamp] = {}
         self._lock = threading.Lock()
         self.cache_hits = 0
         self.cache_misses = 0
@@ -67,8 +87,8 @@ class LiveHub:
             return
         with self._lock:
             for bid, ts_str, val, upd in rows:
-                ts = pd.to_datetime(ts_str, errors="coerce")
-                if pd.isna(ts):
+                ts = _norm_ts(ts_str)
+                if ts is None:
                     continue
                 buf = self._bufs.get(bid)
                 if buf is None:
@@ -97,13 +117,13 @@ class LiveHub:
         with self._lock:
             for r in records:
                 bid = r.get(GROUP_COL)
-                ts = pd.to_datetime(r.get(TIME_COL), errors="coerce")
+                ts = _norm_ts(r.get(TIME_COL))
                 raw_val = r.get(VALUE_COL)
                 if isinstance(raw_val, bool):
                     rejected += 1
                     continue
                 val = pd.to_numeric(pd.Series([raw_val]), errors="coerce").iloc[0]
-                if bid is None or isinstance(bid, bool) or pd.isna(ts):
+                if bid is None or isinstance(bid, bool) or ts is None:
                     rejected += 1
                     continue
                 if not pd.isna(val) and not math.isfinite(float(val)):
@@ -147,12 +167,18 @@ class LiveHub:
                     ibid, BuildingBuffer(points=deque(maxlen=BUFFER_HOURS), updated_at=now)
                 )
                 for ts, val in zip(sub[TIME_COL], sub[VALUE_COL]):
-                    pts = pd.Timestamp(ts)
+                    pts = _norm_ts(ts)
+                    if pts is None:
+                        continue
                     fval = float("nan") if pd.isna(val) else float(val)
                     buf.points.append((pts, fval))
                     persist_rows.append((ibid, pts.isoformat(), None if pd.isna(val) else float(val), now))
                     n += 1
                 buf.updated_at = now
+                if not sub.empty:
+                    last_seeded = _norm_ts(sub[TIME_COL].max())
+                    if last_seeded is not None:
+                        self._seeded_until[ibid] = last_seeded
                 self._cache.pop(ibid, None)
         if self.store is not None and persist_rows:
             self.store.upsert_readings(persist_rows, max_per_building=BUFFER_HOURS)
@@ -203,6 +229,10 @@ class LiveHub:
 
         if self.store is not None and not scored.empty:
             alert_rows = scored[scored["alarm"].isin(["ANOMALY", "OUTAGE"])]
+            with self._lock:
+                seeded_until = self._seeded_until.get(building_id)
+            if seeded_until is not None and not alert_rows.empty:
+                alert_rows = alert_rows[alert_rows[TIME_COL] > seeded_until]
             if not alert_rows.empty:
                 self.store.upsert_alerts([
                     {
@@ -235,10 +265,10 @@ class LiveHub:
 
         scored, thr, thr_source, updated_at = res
         latest = scored[TIME_COL].max()
-        since_ts = pd.to_datetime(since, errors="coerce") if since else None
+        since_ts = _norm_ts(since) if since else None
 
         out = scored
-        if since_ts is not None and not pd.isna(since_ts):
+        if since_ts is not None:
             out = out[out[TIME_COL] >= since_ts]
         if limit and len(out) > limit:
             out = out.tail(limit)

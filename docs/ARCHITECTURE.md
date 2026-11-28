@@ -39,10 +39,11 @@ HTTP ──► backend/app/main.py ──► src/inference/service.py ──► 
                 │                        │                            (same code as training)
                 │                        └──► models/xgb_final.json + threshold from
                 │                             results/metrics/xgb_final_val.json
-                ├──► backend/app/live.py          (in-memory ring buffers for /live/*)
+                ├──► backend/app/live.py          (SQLite WAL-backed ring buffers + cached scoring for /live/*)
+                ├──► backend/app/storage.py       (SQLite WAL persistence for live readings, thresholds, alerts)
                 ├──► backend/app/external_api.py  (SSRF-guarded REST poller for /connection/*)
                 ├──► backend/app/datasets.py      (CSV import + cached scoring for /datasets/*)
-                └──► backend/app/static/index.html (7-view SVG dashboard, Galura Data Jabar style)
+                └──► backend/app/static/index.html (7-view SVG dashboard: Theater Seat Map + no-text Live Tail)
 ```
 
 **Invariant:** features are computed by exactly one function. `tests/test_inference.py` scores the
@@ -79,9 +80,9 @@ rather than aspirational.
 2. No identifier as a feature. `building_id` never enters the matrix; the protocol is
    building-disjoint.
 3. No cross-asset features. Every feature must be computable from one asset's history, otherwise
-   serving cannot reproduce training (D-012).
+   serving cannot reproduce training.
 4. No unobserved rows in training or metrics. A missing reading is never labelled anomalous, so
-   including it teaches the wrong rule (D-011).
+   including it teaches the wrong rule; unobserved hours emit an explicit `OUTAGE` alarm.
 5. The test split is read once. `holdout.py` is run against a frozen `xgb_final.json`.
 6. Numbers flow from script to document. The paper test compares `paper/main.tex` against
    `results/metrics/*.json` and fails on drift.

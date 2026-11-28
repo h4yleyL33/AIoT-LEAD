@@ -64,5 +64,56 @@
     "median_h": 2.0,
     "p95_h": 24.0,
     "max_h": 167
+  },
+  "value_distribution": {
+    "n_observed": 1641841,
+    "zero_count": 25,
+    "skewness_raw": 9.15,
+    "skewness_log1p": -0.472,
+    "quantiles_kwh": {
+      "p05": 2.6,
+      "p25": 30.0,
+      "p50": 84.1,
+      "p75": 199.0,
+      "p95": 574.0,
+      "p99": 1461.926
+    },
+    "building_median_min_kwh": 0.16,
+    "building_median_p10_kwh": 10.54,
+    "building_median_p50_kwh": 76.98,
+    "building_median_p90_kwh": 354.75,
+    "building_median_max_kwh": 4130.83
+  },
+  "anomaly_taxonomy": {
+    "total_observed_anomalies": 37296,
+    "counts": {
+      "spike_gt_2sd": 1634,
+      "drop_lt_neg2sd": 1270,
+      "near_zero_flatline": 17568,
+      "moderate_shift": 16824
+    },
+    "shares_pct": {
+      "spike_gt_2sd": 4.38,
+      "drop_lt_neg2sd": 3.41,
+      "near_zero_flatline": 47.1,
+      "moderate_shift": 45.11
+    }
+  },
+  "missingness_association": {
+    "anomaly_rate_after_24h_dropout_pct": 19.7911,
+    "anomaly_rate_without_dropout_pct": 1.5392,
+    "odds_ratio": 15.7841,
+    "chi2_statistic": 94889.04,
+    "p_value": 0.0,
+    "contingency_2x2": [
+      [
+        13039,
+        52844
+      ],
+      [
+        24257,
+        1551701
+      ]
+    ]
   }
 }

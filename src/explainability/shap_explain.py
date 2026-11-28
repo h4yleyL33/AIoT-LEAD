@@ -9,8 +9,8 @@ Two artefacts the paper needs:
 * **Local** - the top-scoring hours in the test split with their five largest contributions, i.e.
   what an operator would be shown when an alarm fires.
 
-Sampling: all positives in the test split are kept (5,454 rows) plus a random 5,000 negatives, so the
-explanation is not dominated by the 97.8% normal class.
+Sampling: uniform random 10,000 observed rows from the held-out test split (preserving the
+natural ~2.2% deployment prevalence so normal-regime and anomaly drivers are weighted accurately).
 
 Usage:
     python -m src.explainability.shap_explain
